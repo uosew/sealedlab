@@ -1,18 +1,22 @@
 # SealedLab
 
-**Can your experiment actually fail?** Test the scoring rule, commit predictions before revealing labels and keep a record of what the evidence supports.
+[![PyPI version](https://img.shields.io/pypi/v/sealedlab.svg?color=00796b)](https://pypi.org/project/sealedlab/) [![Tests on main](https://github.com/uosew/sealedlab/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/uosew/sealedlab/actions/workflows/tests.yml) [![Python versions tested](https://img.shields.io/badge/python-3.10%20%E2%80%93%203.14-3866a3)](.github/workflows/tests.yml) [![MIT license](https://img.shields.io/badge/license-MIT-52677d)](LICENSE)
 
-[**0.2.0**](https://github.com/uosew/sealedlab/releases/tag/v0.2.0) · Python 3.10+ · MIT · Standard library core
+**Would your experiment still pass if the predictions changed after you saw the answers?**
 
-## Try it in a minute
+SealedLab helps you catch that change. Record the evaluation plan, commit predictions before revealing labels, and test whether your scoring rule can reject a bad result. The Python core has no runtime dependencies.
 
 ```sh
 pip install sealedlab
 ```
 
-[PyPI](https://pypi.org/project/sealedlab/) · [Migration guide](https://github.com/uosew/sealedlab/blob/v0.2.0/README.md#migration-from-010)
+[Quickstart](#try-it-in-a-minute) · [Benchmark](#what-the-audit-measures) · [Real case study](#a-claim-that-failed-screening) · [Migration guide](#migration-from-010) · [Release notes](https://github.com/uosew/sealedlab/releases/tag/v0.2.0)
 
-The built-in NumPy runtime probe requires `python -m pip install "sealedlab[guard]"`. The example works without NumPy.
+![On 12 constructed failure scenarios, v0.2.0 blocked 1,200 of 1,200 invalid runs and v0.1.0 blocked 200. Neither rejected a paired clean control.](results/audit_overview.png)
+
+## Try it in a minute
+
+Run this in an empty directory. First the evaluator verifies the prediction. Then the example edits that prediction and tries to reuse the original receipt.
 
 ```python
 import json
@@ -43,25 +47,56 @@ Match True Receipt verified True
 Blocked predictions changed
 ```
 
-The example keeps everything in one process to illustrate integrity checks. For actual blinding, run the evaluator under a separate identity or machine. Give the solver only the public manifest, review that manifest for leaked labels and collect predictions separately. Store the truth digest before prediction and the receipt digest before reveal in a trusted, independently retained record. Local hashes alone provide neither access control nor proof of chronology. The source scan is a heuristic.
+The receipt binds the predictions, labels and public manifest to the same evaluation. The second call fails because the prediction file no longer matches that receipt.
 
-## What changed in 0.2.0?
+> **For blind evaluation**, keep the private labels on a separate machine or under a separate identity. Give the solver only the reviewed public manifest. Have an independent reviewer retain the truth digest before prediction and the receipt digest before reveal. The single-process example demonstrates change detection. Hashes alone cannot hide labels or prove when a file existed.
 
-![Audit of 12 failure families. The legacy workflow caught 200 of 1200 invalid trials and the candidate caught all 1200.](https://raw.githubusercontent.com/uosew/sealedlab/v0.2.0/results/audit.png)
+## Which checks do you need?
 
-Both versions accepted all 1,200 paired clean controls. Each family uses 100 seeded fixture variations of one contract. These counts describe the selected cases, not independent evidence about the prevalence of failures. The old version lacked several checks. The new workflow also requires caller-supplied anchors. In the resealing test the legacy default trusts the local checksum. Passing its optional original truth hash already protected against that particular change.
+| What could go wrong? | What to use | What you can inspect |
+|---|---|---|
+| A threshold changes after a run | [Preregistration and ledger](sealedlab/prereg.py) | File digest and externally saved checkpoint |
+| Someone edits a prediction after reveal | [Sealed panel](sealedlab/sealed_panel.py) | Receipt and verified file hashes |
+| A scoring rule always says yes | [Mutation suite](sealedlab/mutation.py) | Whether each registered change alters the verdict |
+| A promising lead becomes a confirmed result | [Claim card](sealedlab/claim_card.py) | Stage, evidence, limitations and verdict |
+| A policy goes live with incomplete evidence | [Registry](sealedlab/registry.py) | Claim, evidence, implementation and policy status |
+| A required runtime check cannot run | [Runtime guard](sealedlab/runtime_guard.py) | `PASS`, `FAIL` or `UNAVAILABLE` |
 
-[Evaluation plan](https://github.com/uosew/sealedlab/blob/v0.2.0/benchmarks/PLAN.md) · [Legacy results](https://github.com/uosew/sealedlab/blob/v0.2.0/results/audit-0.1.0.csv) · [Candidate results](https://github.com/uosew/sealedlab/blob/v0.2.0/results/audit-0.2.0.csv) · [Runner](https://github.com/uosew/sealedlab/blob/v0.2.0/benchmarks/audit.py)
+For the built-in NumPy check, install `pip install "sealedlab[guard]"` and run `sealedlab canary`. The command exits with a nonzero status if the check fails or is unavailable.
 
-## Case study · Would you promote this result?
+## What the audit measures
 
-We replayed the [published mlx-abstain comparison](https://github.com/uosew/mlx-abstain/blob/856c902cb639557be17d4c9c8fc17e26a2288f4d/results/interval_comparison.csv). The screening question was whether adaptive intervals reduced the mean interval score **on both datasets** relative to ordinary split conformal.
+We paired each invalid run with a clean control. The [evaluation plan](benchmarks/PLAN.md) defines 12 scenarios with 100 seeded input variations each. Two examples show why the checks matter.
 
-![Thermal improvement of 7.31 percent and simulation regression of 0.40 percent](https://raw.githubusercontent.com/uosew/sealedlab/v0.2.0/results/mlx_case.png)
+- **A constant judge.** A mutation can produce the expected rejection even if the judge always rejects. SealedLab also checks that the verdict changed from the baseline.
+- **A truncated log.** Removing the last line can leave a valid chain. Comparing its new head with an independently saved checkpoint exposes the missing entry.
 
-The six thermal comparisons improved. Five of six simulation comparisons got worse. The gate returns **NOT_PROMISING** for the two-dataset claim. Neither screening outcome authorizes deployment. These are previously seen results, including overlapping thermal windows. This replay checks the analysis of a public table and makes no claim of prospective validation.
+| Outcome | v0.1.0 defaults | v0.2.0 with required digests |
+|---|---:|---:|
+| Invalid runs blocked | 200 / 1,200 | **1,200 / 1,200** |
+| Invalid runs missed | 1,000 | **0** |
+| Clean runs rejected | 0 / 1,200 | **0 / 1,200** |
 
-[Claim card](https://github.com/uosew/sealedlab/blob/v0.2.0/results/mlx_case.md) · [48 input rows](https://github.com/uosew/sealedlab/blob/v0.2.0/examples/data/interval_comparison.csv) · [Source attribution](https://github.com/uosew/sealedlab/blob/v0.2.0/examples/data/LICENSE) · [Code](https://github.com/uosew/sealedlab/blob/v0.2.0/examples/mlx_case.py)
+These are repeated checks of specific failure modes. They do not estimate how often SealedLab will catch failures in other research projects. The comparison includes changes in procedure. For example, v0.1.0 could already detect replaced labels and a rewritten local checksum if the caller supplied the optional original truth digest.
+
+<details>
+<summary>See all 12 failure scenarios</summary>
+
+![The two versions both blocked false confirmations and activation with incomplete evidence. The new workflow also blocked all ten other constructed failure types.](results/audit.png)
+
+</details>
+
+[Audit code](benchmarks/audit.py) · [v0.1.0 CSV](results/audit-0.1.0.csv) · [v0.2.0 CSV](results/audit-0.2.0.csv) · [Reproduce the results](#reproduce-locally)
+
+## A claim that failed screening
+
+Does [mlx-abstain](https://github.com/uosew/mlx-abstain) improve prediction intervals on **both** thermal data and nonlinear simulations? We replayed [48 published rows](examples/data/interval_comparison.csv) against a simple rule. Each dataset must show a positive mean reduction in interval score relative to split conformal. The score penalizes wide intervals and missed targets.
+
+![Mean interval score fell by 7.31% on thermal data but rose by 0.40% in simulations. All six thermal comparisons and one of six simulations improved.](results/mlx_breakdown.png)
+
+**Verdict · `NOT_PROMISING`** for the two-dataset claim. A pooled average would have hidden the regression in the simulations. The [claim card](results/mlx_case.md) preserves both results and explains the limits of this retrospective analysis. The outcomes were already public, and the thermal windows overlap.
+
+[Replay code](examples/mlx_case.py) · [JSON evidence](results/mlx_case.json) · [Original table](https://github.com/uosew/mlx-abstain/blob/856c902cb639557be17d4c9c8fc17e26a2288f4d/results/interval_comparison.csv) · [Data license](examples/data/LICENSE)
 
 ## Migration from 0.1.0
 
@@ -79,14 +114,19 @@ Retain plans, artifact hashes and runtime reports with an independent reviewer. 
 
 ## Reproduce locally
 
-From the repository root, use a fresh Python environment. The audit runner overwrites its own versioned CSV only. The case study writes a dated card.
+From the current checkout, run these commands in a fresh virtual environment. The audit regenerates the installed version's CSV. The replay writes a dated claim card. The plotting commands redraw the figures from those files.
 
 ```sh
 python -m pip install -e '.[dev,benchmark]'
 python -m pytest -q
-python examples/mlx_case.py
 python benchmarks/audit.py
+python examples/mlx_case.py
 python benchmarks/plots.py
+python -m benchmarks.overview
 ```
 
-To repeat the legacy run, install `sealedlab==0.1.0` in a separate environment and run its Python on the same `benchmarks/audit.py` from the checkout root. Do not add the candidate to that environment's import path. The original source is [tagged v0.1.0](https://github.com/uosew/sealedlab/tree/v0.1.0). The [plan checksum](https://github.com/uosew/sealedlab/blob/v0.2.0/benchmarks/PLAN.sha256) identifies the local protocol. It is not a trusted timestamp.
+To repeat the legacy run, install `sealedlab==0.1.0` in a separate environment. Use that environment's Python to run `benchmarks/audit.py` from the checkout root with no local source override. The [v0.1.0 source](https://github.com/uosew/sealedlab/tree/v0.1.0) and [plan checksum](benchmarks/PLAN.sha256) are available for comparison.
+
+## Contribute a failure case
+
+[Open an issue](https://github.com/uosew/sealedlab/issues/new) with a minimal synthetic example, the verdict you expected and the verdict you observed. Include the SealedLab and Python versions. Keep private datasets and unrevealed labels out of the report.
