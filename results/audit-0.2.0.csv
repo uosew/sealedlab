@@ -1,0 +1,13 @@
+scenario,pairs,detected,false_rejections
+constant,100,100,0
+duplicate,100,100,0
+digest,100,100,0
+prereg,100,100,0
+artifact,100,100,0
+unavailable,100,100,0
+tail,100,100,0
+truncate,100,100,0
+predictions,100,100,0
+reseal,100,100,0
+screening,100,100,0
+activation,100,100,0

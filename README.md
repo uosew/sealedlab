@@ -1,82 +1,92 @@
-# sealedlab
+# SealedLab
 
-Discipline as code for computational experiments. Six small, dependency-free pieces
-(numpy optional), each of which exists because a specific failure happened in a real
-research repository and was either caught by it or would have been.
+**Can your experiment actually fail?** Test the scoring rule, commit predictions before revealing labels and keep a record of what the evidence supports.
 
-| piece | the failure it prevents | what it enforces |
-|---|---|---|
-| `prereg` | thresholds chosen after seeing results; preregistrations silently rewritten | sha256 recorded before any run; append-only ledger with mandatory justification and a hash chain |
-| `sealed_panel` | "blind" evaluations whose truth was readable, or whose predictions were edited after the reveal | truth sealed with a hash; predictions hashed **before** the truth is opened; solver source audited for references to the sealed file |
-| `mutation` | analyzers whose gates cannot fail | no verdict is returned until every gate has been broken on purpose and the verdict changed |
-| `claim_card` | results as prose; screening presented as confirmation | closed verdict vocabulary, preregistration hash, artifacts, and a mandatory *what this does NOT show* section; a screening stage cannot yield CONFIRMED |
-| `registry` | a significant effect on one panel becomes a live policy | four independent axes; `ACTIVE` is refused in code unless claim `VALIDATED`, evidence `COMPLETE`, implementation `READY` |
-| `runtime_guard` | evidence produced on an interpreter/library combination with a known defect | canaries run at every entry point; a fired canary makes the run non-promotable (fail closed) |
+[**0.2.0**](https://github.com/uosew/sealedlab/releases/tag/v0.2.0) · Python 3.10+ · MIT · Standard library core
 
-## Install
+## Try it in a minute
 
-```bash
+```sh
 pip install sealedlab
-pip install "sealedlab[guard]"        # adds numpy for the built-in canary
 ```
 
-or straight from the repository: `pip install git+https://github.com/uosew/sealedlab.git`.
-(The project was briefly named `evidence-gate`; that PyPI name belongs to an unrelated project.)
+[PyPI](https://pypi.org/project/sealedlab/) · [Migration guide](https://github.com/uosew/sealedlab/blob/v0.2.0/README.md#migration-from-010)
 
-## Sixty seconds
+The built-in NumPy runtime probe requires `python -m pip install "sealedlab[guard]"`. The example works without NumPy.
 
 ```python
-import sealedlab as eg
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import sealedlab as lab
 
-sha = eg.seal_file("PREREG.md")                       # record this before running anything
-led = eg.Ledger("ledger.jsonl"); led.append("prereg_sealed", "hash recorded before any run", sha256=sha)
-
-guard = eg.enforce(strict=True)                        # raises if a known-defect canary fires
-envelope = {"prereg_sha256": sha, "runtime_guard": guard}
-
-eg.seal_truth("panel/", truth={"case_01": {"law": ["u_xx"]}}, public={"case_01": {"n": 400}})
-# ... run the solver blind on panel/cases ... write panel/predictions.json ...
-truth, predictions, audit = eg.open_truth("panel/", "panel/predictions.json")   # hashes predictions first
-
-def judge(d):                                          # your scoring rule, frozen in the preregistration
-    return "REJECTED" if d["false_claims"] else "CONFIRMED" if d["claims"] >= 30 else "INCONCLUSIVE"
-suite = (eg.MutationSuite(judge, baseline={"false_claims": 0, "claims": 40})
-         .add("one false claim", lambda d: {**d, "false_claims": 1}, expect="REJECTED")
-         .add("too few claims",  lambda d: {**d, "claims": 10},       expect="INCONCLUSIVE"))
-verdict = suite.verdict(score(truth, predictions))    # refused unless every mutation bit
-
-card = eg.ClaimCard("resolution bound, blind-4", verdict, "PREREG.md", sha, hypothesis="...",
-                    evidence={"claims": 59, "violations": 0}, does_not_show=["terms outside the library"])
-card.write("cards/", "blind4")
-
-r = eg.Record("H1", claim_status="SUPPORTED", evidence_status="COMPLETE", implementation_status="READY")
-r.activate()                                           # PolicyNotAuthorized: SUPPORTED is not VALIDATED
+with TemporaryDirectory() as work:
+    panel = Path(work)
+    truth_hash = lab.seal_truth(panel, {"A": 1}, {"A": {"input": 42}})
+    predictions = panel / "predictions.json"
+    predictions.write_text(json.dumps({"A": 1}))
+    receipt = lab.commit_predictions(panel, predictions, truth_hash)
+    truth, pred, audit = lab.open_truth(panel, predictions, truth_hash,
+                                        receipt_sha256=receipt)
+    print("Match", pred == truth, "Receipt verified", audit["seal_intact"])
+    predictions.write_text(json.dumps({"A": 0}))
+    try:
+        lab.open_truth(panel, predictions, truth_hash, receipt_sha256=receipt)
+    except lab.SealViolation as error:
+        print("Blocked", error)
 ```
 
-## Where this comes from
+Expected output
 
-Extracted from one research repository (weak-form PDE discovery, NAS self-evolution,
-a local knowledge engine) where, over three weeks, this discipline stopped seven false
-positives across unrelated domains: a strategy whose +0.040 effect inverted sign on an
-independent panel; a "2.86x speed-up" that was an archive asymmetry; a "7% gain" that
-measured a design-guaranteed property; a fitness function declared broken from a
-winners-only sample; graph expansion that lost to plain retrieval; two detector
-variants that recovered one true case each and admitted a decoy. It also *found*
-14 false claims in 423 blind opportunities that a "zero false claims" characterization
-had hidden for a month — because the truth had been sealed and the scorer was written
-with mutation tests before it was run.
+```text
+Match True Receipt verified True
+Blocked predictions changed
+```
 
-The built-in canary targets numpy's temporary-elision operand mutation on CPython 3.14
-with numpy < 2.3 (numpy issues #28681, #30435, fixed in 2.3.0). It is kept as a
-regression canary: the point of the guard is the fail-closed policy, not that one bug.
+The example keeps everything in one process to illustrate integrity checks. For actual blinding, run the evaluator under a separate identity or machine. Give the solver only the public manifest, review that manifest for leaked labels and collect predictions separately. Store the truth digest before prediction and the receipt digest before reveal in a trusted, independently retained record. Local hashes alone provide neither access control nor proof of chronology. The source scan is a heuristic.
 
-## Status
+## What changed in 0.2.0?
 
-`0.1.0`, alpha. Used by its author; not yet used by anyone else — which is the
-measurement this package is missing. Pull requests that add a canary for a defect
-you have reproduced, or a failure story that one of these pieces would have caught,
-are the most useful kind.
+![Audit of 12 failure families. The legacy workflow caught 200 of 1200 invalid trials and the candidate caught all 1200.](https://raw.githubusercontent.com/uosew/sealedlab/v0.2.0/results/audit.png)
 
-## License
+Both versions accepted all 1,200 paired clean controls. Each family uses 100 seeded fixture variations of one contract. These counts describe the selected cases, not independent evidence about the prevalence of failures. The old version lacked several checks. The new workflow also requires caller-supplied anchors. In the resealing test the legacy default trusts the local checksum. Passing its optional original truth hash already protected against that particular change.
 
-MIT.
+[Evaluation plan](https://github.com/uosew/sealedlab/blob/v0.2.0/benchmarks/PLAN.md) · [Legacy results](https://github.com/uosew/sealedlab/blob/v0.2.0/results/audit-0.1.0.csv) · [Candidate results](https://github.com/uosew/sealedlab/blob/v0.2.0/results/audit-0.2.0.csv) · [Runner](https://github.com/uosew/sealedlab/blob/v0.2.0/benchmarks/audit.py)
+
+## Case study · Would you promote this result?
+
+We replayed the [published mlx-abstain comparison](https://github.com/uosew/mlx-abstain/blob/856c902cb639557be17d4c9c8fc17e26a2288f4d/results/interval_comparison.csv). The screening question was whether adaptive intervals reduced the mean interval score **on both datasets** relative to ordinary split conformal.
+
+![Thermal improvement of 7.31 percent and simulation regression of 0.40 percent](https://raw.githubusercontent.com/uosew/sealedlab/v0.2.0/results/mlx_case.png)
+
+The six thermal comparisons improved. Five of six simulation comparisons got worse. The gate returns **NOT_PROMISING** for the two-dataset claim. Neither screening outcome authorizes deployment. These are previously seen results, including overlapping thermal windows. This replay checks the analysis of a public table and makes no claim of prospective validation.
+
+[Claim card](https://github.com/uosew/sealedlab/blob/v0.2.0/results/mlx_case.md) · [48 input rows](https://github.com/uosew/sealedlab/blob/v0.2.0/examples/data/interval_comparison.csv) · [Source attribution](https://github.com/uosew/sealedlab/blob/v0.2.0/examples/data/LICENSE) · [Code](https://github.com/uosew/sealedlab/blob/v0.2.0/examples/mlx_case.py)
+
+## Migration from 0.1.0
+
+| Component | Required practice |
+|---|---|
+| Preregistration | Save the SHA-256 of your plan before execution. Call `verify_file(path, digest)` before scoring. |
+| Ledger | Single writer. Keep `head = ledger.checkpoint()` externally after every append. Pass it to `verify_chain(head)` and the next `append(..., expected_head=head)`. A stale checkpoint cannot protect later unrecorded entries. |
+| Blind panel | Use a fresh directory, matching case IDs and a separate prediction file. Pin both digests as shown above. A changed file invalidates the receipt. |
+| Mutation suite | Give each mutation a unique name. Use a deterministic judge and a copyable synthetic baseline. Every registered mutation must change the baseline verdict and meet its expectation. Coverage of the rules is the author's responsibility. |
+| Claim cards | Supply a real plan, nonempty evidence, explicit limitations, artifact paths and a matching `artifact_hashes` mapping. Use paths relative to the working directory. Recheck files at promotion and export. A confirmed card also requires a passing `runtime_guard` report from `enforce()`. |
+| Registry | A policy requires VALIDATED, COMPLETE and READY. These are operator assertions. Link a card with `claim_card` and `claim_sha256` for additional verification at activation, save and reload. Records with neither field retain the original status-only behavior. |
+| Runtime | Run `sealedlab canary` or `enforce()` at entry. FAIL and UNAVAILABLE block strict execution. An unavailable NumPy probe requires installing the guard extra. Custom probes explicitly return a boolean `fired` or `mutation` result. |
+
+Retain plans, artifact hashes and runtime reports with an independent reviewer. A party able to rewrite all files and all trusted references can manufacture a new history. No automatic external storage, signing service or encryption is included.
+
+## Reproduce locally
+
+From the repository root, use a fresh Python environment. The audit runner overwrites its own versioned CSV only. The case study writes a dated card.
+
+```sh
+python -m pip install -e '.[dev,benchmark]'
+python -m pytest -q
+python examples/mlx_case.py
+python benchmarks/audit.py
+python benchmarks/plots.py
+```
+
+To repeat the legacy run, install `sealedlab==0.1.0` in a separate environment and run its Python on the same `benchmarks/audit.py` from the checkout root. Do not add the candidate to that environment's import path. The original source is [tagged v0.1.0](https://github.com/uosew/sealedlab/tree/v0.1.0). The [plan checksum](https://github.com/uosew/sealedlab/blob/v0.2.0/benchmarks/PLAN.sha256) identifies the local protocol. It is not a trusted timestamp.

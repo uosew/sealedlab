@@ -13,3 +13,5 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: python -m pytest -q tests
       - run: sealedlab canary
+      - run: python benchmarks/audit.py
+      - run: python examples/mlx_case.py
